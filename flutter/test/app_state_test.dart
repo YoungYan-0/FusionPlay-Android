@@ -24,6 +24,35 @@ void main() {
     expect(state.settings.advancedEffectsEnabled, isFalse);
     expect(state.settings.miPlayDeviceIdentity, MiPlayDeviceIdentity.tablet);
     expect(state.settings.airPlayEnabled, isFalse);
+    expect(state.settings.airPlaySyncOffsetMs, 0);
+  });
+
+  test('AirPlay 微调值独立于协议开关并参与状态去重', () {
+    final state = AppState.fromMap(const {
+      'settings': {'airPlaySyncOffsetMs': -85},
+    });
+    expect(state, isNot(const AppState()));
+    expect(state.settings.airPlaySyncOffsetMs, -85);
+    expect(
+      state.settings.copyWith(airPlayEnabled: false).airPlaySyncOffsetMs,
+      -85,
+    );
+    expect(
+      state.settings.copyWith(airPlaySyncOffsetMs: 0),
+      const AppSettings(),
+    );
+    expect(
+      AppSettings.fromMap(const {
+        'airPlaySyncOffsetMs': 1300,
+      }).airPlaySyncOffsetMs,
+      1000,
+    );
+    expect(
+      AppSettings.fromMap(const {
+        'airPlaySyncOffsetMs': -1300,
+      }).airPlaySyncOffsetMs,
+      -1000,
+    );
   });
 
   test('解析 schema 7 高级效果设置', () {

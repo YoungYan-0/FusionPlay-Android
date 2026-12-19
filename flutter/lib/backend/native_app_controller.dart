@@ -50,6 +50,9 @@ class NativeAppController extends ChangeNotifier {
   Future<void> setMiPlayDeviceIdentity(MiPlayDeviceIdentity identity) =>
       _invoke('setMiPlayDeviceIdentity', {'value': identity.persistedValue});
 
+  Future<void> setAirPlaySyncOffsetMs(int value) =>
+      _invoke('setAirPlaySyncOffsetMs', {'value': value});
+
   Future<void> playback(PlaybackCommand command) =>
       _invoke('playback', {'command': command.name});
 

@@ -18,7 +18,7 @@
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher_v4"
-        android:label="@string/app_name"
+        android:label="${fusionPlayLabel}"
         android:roundIcon="@mipmap/ic_launcher_round_v4"
         android:supportsRtl="true"
         android:theme="@style/NormalTheme"
@@ -43,7 +43,7 @@
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_v4"
-            android:label="@string/app_name"
+            android:label="${fusionPlayLabel}"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -60,7 +60,7 @@
             android:name=".FusionPlayKeepAliveAccessibilityService"
             android:description="@string/accessibility_keep_alive_description"
             android:exported="true"
-            android:label="@string/accessibility_keep_alive_name"
+            android:label="${fusionPlayAccessibilityLabel}"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

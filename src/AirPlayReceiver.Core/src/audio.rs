@@ -7,17 +7,19 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 #[cfg(target_os = "android")]
 use oboe::{
-    AudioOutputCallback, AudioOutputStreamSafe, AudioStream, AudioStreamBuilder, ContentType,
-    DataCallbackResult, Error as OboeError, PerformanceMode, SampleRateConversionQuality,
-    SharingMode, Stereo, Usage,
+    AudioOutputCallback, AudioOutputStreamSafe, AudioStream, AudioStreamBuilder, AudioStreamSafe,
+    ContentType, DataCallbackResult, Error as OboeError, PerformanceMode,
+    SampleRateConversionQuality, SharingMode, Stereo, Usage,
 };
 use shairplay::{
     AudioFormat, AudioHandler, AudioSession, RemoteCommand, RemoteControl, SourceAudioCodec,
     TrackMetadata,
 };
+use std::collections::HashMap;
 #[cfg(not(target_os = "android"))]
 use std::collections::HashSet;
-use std::collections::{HashMap, VecDeque};
+#[cfg(not(target_os = "android"))]
+use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -28,6 +30,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 #[cfg(target_os = "android")]
 use std::time::Duration;
+use std::time::Instant;
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod android_playout;
+#[cfg(target_os = "android")]
+use android_playout::AudioBuffer;
 
 /// Maximum decoded PCM waiting for the Windows callback.
 ///
@@ -41,25 +49,15 @@ use std::time::Duration;
 /// second. Overflow always discards the oldest samples so sound catches up.
 #[cfg(not(target_os = "android"))]
 const OUTPUT_BACKLOG_MILLISECONDS: usize = 80;
-/// Android can briefly delay even a high-priority Oboe callback while the
-/// system changes routes, restores an AudioTrack, or schedules heavy UI work.
-/// Keep a backend-sized cushion comparable to mature AirPlay receivers rather
-/// than treating those ordinary stalls as missing network audio.
-#[cfg(target_os = "android")]
-const OUTPUT_BACKLOG_MILLISECONDS: usize = 240;
 /// Amount of decoded PCM collected before the platform output starts draining.
 ///
 /// AirPlay realtime audio arrives in short network packets. Starting from the
 /// first packet exposes normal Wi-Fi scheduling jitter as repeated gaps. This
-/// small cushion also lets Android's Oboe callback recover cleanly after an
-/// underrun without adding a large steady-state delay.
+/// small cushion is restored after an underrun.
 #[cfg(not(target_os = "android"))]
 const OUTPUT_PREFILL_MILLISECONDS: usize = 40;
-/// A larger one-time/recovery fill prevents a short scheduling delay at the
-/// start of a connection from becoming a repeating fill/drain cycle.
-#[cfg(target_os = "android")]
-const OUTPUT_PREFILL_MILLISECONDS: usize = 120;
 
+#[cfg(not(target_os = "android"))]
 struct AudioBuffer {
     samples: VecDeque<f32>,
     capacity: usize,
@@ -67,6 +65,7 @@ struct AudioBuffer {
     primed: bool,
 }
 
+#[cfg(not(target_os = "android"))]
 impl AudioBuffer {
     fn new(sample_rate: u32, channels: u16) -> Self {
         let capacity =
@@ -176,15 +175,9 @@ impl AudioOutputCallback for AndroidAudioCallback {
         frames: &mut [(f32, f32)],
     ) -> DataCallbackResult {
         let gain = f32::from_bits(self.gain_bits.load(Ordering::Relaxed));
-        // The producer only holds this lock while copying into an 80 ms
-        // bounded queue. Waiting for that short critical section is safer than
-        // replacing a whole hardware callback with silence; repeated try-lock
-        // misses were able to leave Android reporting playback with no sound.
         if let Ok(mut buffer) = self.buffer.lock() {
-            for (left, right) in frames {
-                *left = buffer.pop() * gain;
-                *right = buffer.pop() * gain;
-            }
+            buffer.set_callback_frames(frames.len());
+            buffer.render(frames, gain, Instant::now(), android_playout::offset_ms());
         } else {
             frames.fill((0.0, 0.0));
         }
@@ -491,13 +484,28 @@ fn manage_android_audio_output(
     sample_rate: u32,
 ) {
     let mut stream = Some(initial_stream);
-    while let Ok(command) = receiver.recv() {
+    loop {
+        let command = match receiver.recv_timeout(Duration::from_millis(500)) {
+            Ok(command) => command,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // Timestamp queries may block on older Android versions. Never
+                // make one in the data callback or while holding its PCM lock.
+                if let Some(stream) = stream.as_mut()
+                    && let Ok(latency) = stream.calculate_latency_millis()
+                    && let Ok(mut queued) = buffer.lock()
+                {
+                    queued.measure(latency);
+                }
+                continue;
+            }
+        };
         match command {
             AndroidAudioCommand::Shutdown => break,
             AndroidAudioCommand::Restart(error) => {
                 stream.take();
                 if let Ok(mut queued) = buffer.lock() {
-                    queued.clear();
+                    queued.reset_route();
                 }
                 let message = format!("Android 音频路由已变化，正在恢复输出：{error}");
                 events.emit(CoreEvent::Log {
@@ -1455,8 +1463,8 @@ struct ReceiverAudioSession {
     output_channels: usize,
 }
 
-impl AudioSession for ReceiverAudioSession {
-    fn audio_process(&mut self, samples: &[f32]) {
+impl ReceiverAudioSession {
+    fn enqueue(&self, samples: &[f32], due: Option<Instant>, shared_clock: bool) {
         if self.state.suspended.load(Ordering::Acquire) {
             return;
         }
@@ -1466,38 +1474,75 @@ impl AudioSession for ReceiverAudioSession {
         if !self.arbiter.is_current(lease) {
             return;
         }
-        if self.source_channels == self.output_channels {
-            if let Ok(mut buffer) = self.buffer.lock()
-                && !self.state.suspended.load(Ordering::Acquire)
-                && self.arbiter.is_current(lease)
-            {
-                buffer.push(samples);
-            }
-            return;
-        }
-
         // Channel conversion can allocate and touch thousands of samples.
         // Do it before taking the shared output queue lock; otherwise the
         // real-time WASAPI callback loses the lock and emits a whole buffer of
         // silence, which is heard as intermittent stutter.
-        let mut converted =
-            Vec::with_capacity(samples.len() / self.source_channels.max(1) * self.output_channels);
-        for frame in samples.chunks_exact(self.source_channels.max(1)) {
-            if self.source_channels == 1 {
-                converted.extend(std::iter::repeat_n(frame[0], self.output_channels));
-                continue;
+        let mut converted;
+        let pcm = if self.source_channels == self.output_channels {
+            samples
+        } else {
+            converted = Vec::with_capacity(
+                samples.len() / self.source_channels.max(1) * self.output_channels,
+            );
+            for frame in samples.chunks_exact(self.source_channels.max(1)) {
+                if self.source_channels == 1 {
+                    converted.extend(std::iter::repeat_n(frame[0], self.output_channels));
+                    continue;
+                }
+                for channel in 0..self.output_channels {
+                    converted.push(frame.get(channel).copied().unwrap_or(0.0));
+                }
             }
-
-            for channel in 0..self.output_channels {
-                converted.push(frame.get(channel).copied().unwrap_or(0.0));
-            }
-        }
+            &converted
+        };
         if let Ok(mut buffer) = self.buffer.lock()
             && !self.state.suspended.load(Ordering::Acquire)
             && self.arbiter.is_current(lease)
         {
-            buffer.push(&converted);
+            #[cfg(not(target_os = "android"))]
+            {
+                let _ = (due, shared_clock);
+                buffer.push(pcm);
+            }
+            #[cfg(target_os = "android")]
+            {
+                let now = Instant::now();
+                buffer.push(pcm, due, now);
+                let report = buffer.report(now, android_playout::offset_ms(), shared_clock);
+                drop(buffer);
+                if let Some(message) = report {
+                    self.events.emit(CoreEvent::Log {
+                        level: "info",
+                        message: &message,
+                    });
+                }
+            }
         }
+    }
+}
+
+impl AudioSession for ReceiverAudioSession {
+    #[cfg(target_os = "android")]
+    fn playout_advance_us(&self) -> i64 {
+        self.buffer
+            .lock()
+            .map(|b| b.advance_us(android_playout::offset_ms()))
+            .unwrap_or(0)
+    }
+
+    #[cfg(target_os = "android")]
+    fn audio_process_timed(&mut self, samples: &[f32], due: Instant) {
+        self.enqueue(samples, Some(due), true);
+    }
+
+    #[cfg(target_os = "android")]
+    fn audio_process_buffered_local(&mut self, samples: &[f32], due: Instant) {
+        self.enqueue(samples, Some(due), false);
+    }
+
+    fn audio_process(&mut self, samples: &[f32]) {
+        self.enqueue(samples, None, false);
     }
 
     fn audio_flush(&mut self) {

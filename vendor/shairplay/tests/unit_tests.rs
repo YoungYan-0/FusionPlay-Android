@@ -599,7 +599,7 @@ mod frac_edge_tests {
 
 #[cfg(all(test, feature = "ap2"))]
 mod playout_tests {
-    use shairplay::raop::buffered_audio::PlayoutCommand;
+    use shairplay::raop::buffered_audio::{FlushRange, PlayoutCommand};
 
     #[test]
     fn playout_command_variants() {
@@ -610,10 +610,7 @@ mod playout_tests {
             anchor_clock_id: 0,
             rate: 1,
         };
-        let _ = PlayoutCommand::Flush {
-            from_seq: 0,
-            until_seq: 100,
-        };
+        let _ = PlayoutCommand::Flush(FlushRange::Sequences { from: None, until: 100 });
         let _ = PlayoutCommand::Stop;
     }
 }

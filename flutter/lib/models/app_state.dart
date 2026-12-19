@@ -41,6 +41,8 @@ enum MiPlayDeviceIdentity {
 }
 
 class AppSettings {
+  static const maxAirPlaySyncOffsetMs = 1000;
+
   const AppSettings({
     this.schemaVersion = 8,
     this.receiverName,
@@ -50,6 +52,7 @@ class AppSettings {
     this.miPlayEnabled = true,
     this.miPlayDeviceIdentity = MiPlayDeviceIdentity.television,
     this.airPlayEnabled = true,
+    this.airPlaySyncOffsetMs = 0,
     this.dlnaEnabled = true,
   });
 
@@ -61,6 +64,7 @@ class AppSettings {
   final bool miPlayEnabled;
   final MiPlayDeviceIdentity miPlayDeviceIdentity;
   final bool airPlayEnabled;
+  final int airPlaySyncOffsetMs;
   final bool dlnaEnabled;
 
   factory AppSettings.fromMap(Map<Object?, Object?> map) => AppSettings(
@@ -74,6 +78,9 @@ class AppSettings {
       map['miPlayDeviceIdentity'],
     ),
     airPlayEnabled: map['airPlayEnabled'] as bool? ?? true,
+    airPlaySyncOffsetMs: (_integer(map['airPlaySyncOffsetMs']) ?? 0)
+        .clamp(-maxAirPlaySyncOffsetMs, maxAirPlaySyncOffsetMs)
+        .toInt(),
     dlnaEnabled: map['dlnaEnabled'] as bool? ?? true,
   );
 
@@ -86,6 +93,7 @@ class AppSettings {
     bool? miPlayEnabled,
     MiPlayDeviceIdentity? miPlayDeviceIdentity,
     bool? airPlayEnabled,
+    int? airPlaySyncOffsetMs,
     bool? dlnaEnabled,
   }) => AppSettings(
     schemaVersion: 8,
@@ -97,6 +105,7 @@ class AppSettings {
     miPlayEnabled: miPlayEnabled ?? this.miPlayEnabled,
     miPlayDeviceIdentity: miPlayDeviceIdentity ?? this.miPlayDeviceIdentity,
     airPlayEnabled: airPlayEnabled ?? this.airPlayEnabled,
+    airPlaySyncOffsetMs: airPlaySyncOffsetMs ?? this.airPlaySyncOffsetMs,
     dlnaEnabled: dlnaEnabled ?? this.dlnaEnabled,
   );
 
@@ -112,6 +121,7 @@ class AppSettings {
           miPlayEnabled == other.miPlayEnabled &&
           miPlayDeviceIdentity == other.miPlayDeviceIdentity &&
           airPlayEnabled == other.airPlayEnabled &&
+          airPlaySyncOffsetMs == other.airPlaySyncOffsetMs &&
           dlnaEnabled == other.dlnaEnabled;
 
   @override
@@ -124,6 +134,7 @@ class AppSettings {
     miPlayEnabled,
     miPlayDeviceIdentity,
     airPlayEnabled,
+    airPlaySyncOffsetMs,
     dlnaEnabled,
   );
 }

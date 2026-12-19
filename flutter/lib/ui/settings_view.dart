@@ -4,6 +4,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../models/app_state.dart';
 import '../theme/fusion_theme.dart';
+import 'airplay_sync_control.dart';
 import 'g2_shape.dart';
 import 'remote_focus.dart';
 import 'vector_icon.dart';
@@ -26,6 +27,7 @@ class SettingsView extends StatefulWidget {
     required this.onMiPlay,
     required this.onMiPlayIdentity,
     required this.onAirPlay,
+    required this.onAirPlaySyncOffsetMs,
     required this.onDlna,
     required this.onExportLogs,
   });
@@ -40,6 +42,7 @@ class SettingsView extends StatefulWidget {
   final ValueChanged<bool> onMiPlay;
   final ValueChanged<MiPlayDeviceIdentity> onMiPlayIdentity;
   final ValueChanged<bool> onAirPlay;
+  final Future<void> Function(int) onAirPlaySyncOffsetMs;
   final ValueChanged<bool> onDlna;
   final Future<void> Function() onExportLogs;
 
@@ -129,6 +132,12 @@ class _SettingsViewState extends State<SettingsView> {
                   value: settings.airPlayEnabled,
                   onChanged: widget.onAirPlay,
                 ),
+                if (settings.airPlayEnabled)
+                  AirPlaySyncControl(
+                    offsetMs: settings.airPlaySyncOffsetMs,
+                    enabled: !widget.state.busy,
+                    onCommit: widget.onAirPlaySyncOffsetMs,
+                  ),
                 _switchRow(
                   asset: FusionIcons.dlna,
                   title: 'DLNA',

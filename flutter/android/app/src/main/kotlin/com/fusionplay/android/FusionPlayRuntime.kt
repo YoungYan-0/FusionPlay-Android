@@ -27,6 +27,7 @@ import com.airplayreceiver.desktop.bridge.XiaomiPlaybackMutation
 import com.airplayreceiver.desktop.bridge.XiaomiPlaybackReducer
 import com.airplayreceiver.desktop.bridge.toVolumePercentOrNull
 import com.airplayreceiver.desktop.bridge.toXiaomiMiPlayUserMessage
+import com.airplayreceiver.desktop.nativebridge.FusionPlayNative
 import com.fusionplay.android.media.FusionPlayMediaChannel
 import com.fusionplay.android.media.FusionPlayMediaCommand
 import io.flutter.plugin.common.BinaryMessenger
@@ -80,6 +81,7 @@ class FusionPlayRuntime(
 
     private var eventSink: EventChannel.EventSink? = null
     private var lastDesiredCoreConfiguration: CoreReceiverConfiguration? = null
+    private var appliedAirPlaySyncOffsetMs: Int? = null
     private var lastDesiredMiPlayConfiguration: MiPlayReceiverConfiguration? = null
     private var appliedMiPlayConfiguration: MiPlayReceiverConfiguration? = null
     private var lastPublishedArtwork: String? = null
@@ -213,6 +215,8 @@ class FusionPlayRuntime(
                     }
                     "setAdvancedEffectsEnabled" ->
                         viewModel.setAdvancedEffectsEnabled(call.boolean("value"))
+                    "setAirPlaySyncOffsetMs" ->
+                        viewModel.setAirPlaySyncOffsetMs(call.int("value"))
                     "setProtocolEnabled" -> viewModel.setProtocolEnabled(
                         ReceiverProtocol.valueOf(call.string("protocol").uppercase()),
                         call.boolean("value"),
@@ -492,6 +496,13 @@ class FusionPlayRuntime(
 
     private fun observeDesiredReceivers(state: AppState) {
         if (!state.initialized) return
+        // Apply the saved offset before the first stream starts. Keep it out of
+        // CoreReceiverConfiguration so calibration never restarts a receiver.
+        val offsetMs = state.settings.airPlaySyncOffsetMs
+        if (offsetMs != appliedAirPlaySyncOffsetMs) {
+            FusionPlayNative.nativeSetAirPlaySyncOffsetMs(offsetMs)
+            appliedAirPlaySyncOffsetMs = offsetMs
+        }
         val desiredCore = CoreReceiverConfiguration(
             name = viewModel.receiverName,
             airPlayEnabled = state.settings.airPlayEnabled,
@@ -1110,6 +1121,7 @@ class FusionPlayRuntime(
             "miPlayEnabled" to state.settings.miPlayEnabled,
             "miPlayDeviceIdentity" to state.settings.miPlayDeviceIdentity.persistedValue,
             "airPlayEnabled" to state.settings.airPlayEnabled,
+            "airPlaySyncOffsetMs" to state.settings.airPlaySyncOffsetMs,
             "dlnaEnabled" to state.settings.dlnaEnabled,
         ),
         "playback" to mapOf(

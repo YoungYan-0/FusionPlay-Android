@@ -62,6 +62,9 @@ object FusionPlayNative : NativeCallback {
     external fun nativeSendCoreCommand(target: String, json: String): Boolean
 
     @JvmStatic
+    external fun nativeSetAirPlaySyncOffsetMs(offsetMs: Int)
+
+    @JvmStatic
     external fun nativeListNetworkAdapters(): String
 
     @JvmStatic

@@ -10,6 +10,7 @@ plugins {
 
 val repositoryRoot = layout.projectDirectory.dir("../../..")
 val generatedNativeLibs = layout.buildDirectory.dir("generated/fusionPlayJniLibs")
+val syncTest = providers.gradleProperty("fusionPlaySyncTest").orNull == "true"
 
 android {
     namespace = "com.fusionplay.android"
@@ -24,6 +25,10 @@ android {
 
     defaultConfig {
         applicationId = "com.fusionplay.android"
+        if (syncTest) applicationIdSuffix = ".synctest"
+        manifestPlaceholders["fusionPlayLabel"] = if (syncTest) "FusionPlay 同步测试" else "@string/app_name"
+        manifestPlaceholders["fusionPlayAccessibilityLabel"] =
+            if (syncTest) "FusionPlay 同步测试" else "@string/accessibility_keep_alive_name"
         minSdk = flutter.minSdkVersion
         targetSdk = 36
         versionCode = flutter.versionCode

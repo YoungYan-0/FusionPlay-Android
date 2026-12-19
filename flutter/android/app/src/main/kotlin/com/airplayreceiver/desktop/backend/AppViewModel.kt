@@ -320,6 +320,18 @@ class AppViewModel(
         }
     }
 
+    suspend fun setAirPlaySyncOffsetMs(offsetMs: Int) {
+        awaitInitialized()
+        // Serialize with other settings writes without disabling the slider
+        // between consecutive key presses on Android TV.
+        actionMutex.withLock {
+            check(!closed.get()) { "AppViewModel is closed." }
+            if (offsetMs == _state.value.settings.airPlaySyncOffsetMs) return
+            val updated = settingsStore.update { it.copy(airPlaySyncOffsetMs = offsetMs) }
+            _state.update { it.copy(settings = updated) }
+        }
+    }
+
     suspend fun setProtocolEnabled(
         protocol: ReceiverProtocol,
         enabled: Boolean,

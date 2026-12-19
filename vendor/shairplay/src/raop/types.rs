@@ -189,6 +189,25 @@ impl PairingStore for MemoryPairingStore {
 pub trait AudioSession: Send + Sync {
     /// Receive decoded f32 interleaved PCM audio samples.
     fn audio_process(&mut self, samples: &[f32]);
+
+    /// How far before the scheduled presentation time the output needs PCM,
+    /// in microseconds. A negative value asks the scheduler to deliver later.
+    fn playout_advance_us(&self) -> i64 {
+        0
+    }
+
+    /// Receive PCM ahead of playback. `due` is the sender's original time for
+    /// the first sample on the local monotonic clock, without any adjustment.
+    fn audio_process_timed(&mut self, samples: &[f32], _due: std::time::Instant) {
+        self.audio_process(samples);
+    }
+
+    /// Buffered PCM with an estimated local presentation time when no sender
+    /// clock is available. As with timed audio, `due` excludes the advance.
+    fn audio_process_buffered_local(&mut self, samples: &[f32], _due: std::time::Instant) {
+        self.audio_process(samples);
+    }
+
     /// Flush the audio buffer (e.g. on seek).
     fn audio_flush(&mut self) {}
 }

@@ -44,6 +44,8 @@ data class AppSettings(
         MiPlayDeviceIdentity.TELEVISION,
     val airPlayEnabled: Boolean = true,
     val dlnaEnabled: Boolean = true,
+    /** Additional offset after AirPlay output compensation. Negative plays earlier. */
+    val airPlaySyncOffsetMs: Int = 0,
 ) {
     fun validated(): AppSettings {
         require(schemaVersion in OLDEST_SUPPORTED_SCHEMA_VERSION..CURRENT_SCHEMA_VERSION) {
@@ -64,6 +66,10 @@ data class AppSettings(
             outputDeviceId = outputDeviceId?.trim()?.takeIf(String::isNotEmpty),
             xiaomiNetworkAdapterId =
                 xiaomiNetworkAdapterId?.trim()?.takeIf(String::isNotEmpty),
+            airPlaySyncOffsetMs = airPlaySyncOffsetMs.coerceIn(
+                -MAX_AIRPLAY_SYNC_OFFSET_MS,
+                MAX_AIRPLAY_SYNC_OFFSET_MS,
+            ),
         )
     }
 
@@ -71,6 +77,7 @@ data class AppSettings(
         const val OLDEST_SUPPORTED_SCHEMA_VERSION = 1
         const val CURRENT_SCHEMA_VERSION = 8
         const val MAX_RECEIVER_NAME_LENGTH = 63
+        const val MAX_AIRPLAY_SYNC_OFFSET_MS = 1_000
     }
 }
 

@@ -482,6 +482,15 @@ pub extern "system" fn Java_com_airplayreceiver_desktop_nativebridge_FusionPlayN
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_airplayreceiver_desktop_nativebridge_FusionPlayNative_nativeSetAirPlaySyncOffsetMs(
+    _env: JNIEnv,
+    _class: JClass,
+    offset_ms: jint,
+) {
+    crate::audio::android_playout::set_offset_ms(offset_ms);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_airplayreceiver_desktop_nativebridge_FusionPlayNative_nativeStartCoreProtocol(
     mut env: JNIEnv,
     _class: JClass,

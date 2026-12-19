@@ -23,6 +23,7 @@ class FusionPlayDiagnosticLogger(
     private val clock: Clock = Clock.systemUTC(),
     private val maximumFileBytes: Long = DEFAULT_MAXIMUM_FILE_BYTES,
     private val fileCount: Int = DEFAULT_FILE_COUNT,
+    private val processId: Int = android.os.Process.myPid(),
 ) {
     private val gate = Any()
     private val runId = FusionPlayRunIdentity.runId
@@ -47,7 +48,7 @@ class FusionPlayDiagnosticLogger(
             put("monotonic_ms", System.nanoTime() / 1_000_000L)
             put("run_id", runId)
             put("sequence", sequence.incrementAndGet())
-            put("process_id", android.os.Process.myPid().toLong())
+            put("process_id", processId.toLong())
             put("thread", safeToken(Thread.currentThread().name))
             put("component", safeToken(component))
             put("event", safeToken(event))
@@ -380,6 +381,9 @@ class FusionPlayDiagnosticLogger(
         is AppEvent.ClientDisconnected,
         -> "airplay"
         is AppEvent.DlnaReady -> "dlna"
+        // CoreEvent::Log has no source field. Include AirPlay timing
+        // diagnostics in the per-service export as well as the combined log.
+        is AppEvent.Log -> "airplay".takeIf { event.message.startsWith("AirPlay", ignoreCase = true) }
         else -> null
     }
 

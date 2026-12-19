@@ -5,6 +5,11 @@
 
 ## 修改内容
 
+- AirPlay 2 缓冲音频按发送端的 PTP 锚点确定发声时刻，时钟不可用时按本地时间
+  和 RTP 采样率估算。两条路径都按输出端请求的提前量交付，并传递首采样的
+  原定发声时刻，避免额外预填或重复应用微调。
+- 暂停和跳转时清除旧输出，按各自单位处理 `FLUSHBUFFERED` 的包序号和
+  RTP 时间戳。停止服务时释放 PTP 监听端口，便于同一进程重新启用 AirPlay。
 - 为 `RemoteControl` 增加传输类型标识。
 - 复用 AirPlay 2 加密 event channel，发送实验性的 MediaRemote 命令。
 - 对 event channel 的入站明文进行 RTSP 分帧，支持 TCP/加密块分片与粘包；解析

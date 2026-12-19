@@ -284,6 +284,8 @@ impl RaopServerBuilder {
             hwaddr,
             #[cfg(feature = "ap2")]
             mode: self.mode,
+            #[cfg(feature = "ap2")]
+            ptp_tasks: tokio::task::JoinSet::new(),
         })
     }
 }
@@ -302,6 +304,8 @@ pub struct RaopServer {
     hwaddr: Vec<u8>,
     #[cfg(feature = "ap2")]
     mode: AirPlayMode,
+    #[cfg(feature = "ap2")]
+    ptp_tasks: tokio::task::JoinSet<()>,
 }
 
 /// Weak, cloneable control handle for stopping active media without shutting
@@ -370,7 +374,7 @@ impl RaopServer {
         // buffered-audio playout. No-op if the ports cannot be bound.
         #[cfg(feature = "ap2")]
         if self.mode == AirPlayMode::AirPlay2 {
-            crate::net::ptp::spawn_ptp_sink(self.shared.ptp_clock.clone()).await;
+            crate::net::ptp::spawn_ptp_sink(self.shared.ptp_clock.clone(), &mut self.ptp_tasks).await;
         }
 
         if std::env::var("CI").is_err() {
@@ -401,6 +405,13 @@ impl RaopServer {
             mdns.unregister_device_info();
         }
         self.httpd.stop().await;
+        // Android can restart AirPlay without dropping the Tokio runtime.
+        // Release both ports before the next server installs its own clock.
+        #[cfg(feature = "ap2")]
+        {
+            self.ptp_tasks.shutdown().await;
+            self.shared.ptp_clock.update(0, 0, 0, 0);
+        }
     }
 
     /// Get the mDNS service info for this server.

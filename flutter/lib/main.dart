@@ -375,6 +375,8 @@ class _FusionPlayHomeState extends State<FusionPlayHome> {
                     onMiPlayIdentity: widget.controller.setMiPlayDeviceIdentity,
                     onAirPlay: (value) =>
                         widget.controller.setProtocolEnabled('airplay', value),
+                    onAirPlaySyncOffsetMs:
+                        widget.controller.setAirPlaySyncOffsetMs,
                     onDlna: (value) =>
                         widget.controller.setProtocolEnabled('dlna', value),
                     onExportLogs: widget.controller.exportLogs,

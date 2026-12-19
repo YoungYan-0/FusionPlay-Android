@@ -944,23 +944,24 @@ pub(crate) fn handle_set_rate_anchor_time(
         tracing::warn!("SETRATEANCHORTIME omitted a valid playback rate");
         return None;
     };
-    let rtp_time = dict.get("rtpTime").and_then(|v| v.as_unsigned_integer()).unwrap_or(0) as u32;
+    let rtp_time = packet_number(dict, "rtpTime");
     let net_secs = dict
         .get("networkTimeSecs")
         .and_then(|v| v.as_unsigned_integer())
         .unwrap_or(0);
-    let net_frac = dict
-        .get("networkTimeFrac")
-        .and_then(|v| v.as_unsigned_integer())
-        .unwrap_or(0);
-    let anchor_clock_id = dict
-        .get("networkTimeTimelineID")
-        .and_then(|v| v.as_unsigned_integer())
-        .unwrap_or(0);
+    let net_frac = time_bits(dict, "networkTimeFrac");
+    let anchor_clock_id = time_bits(dict, "networkTimeTimelineID");
 
     // Convert network time to nanoseconds (saturating: net_secs is peer-supplied).
-    let frac_ns = ((net_frac >> 32) * 1_000_000_000) >> 32;
-    let anchor_time_ns = net_secs.saturating_mul(1_000_000_000).saturating_add(frac_ns);
+    let frac_ns = ((u128::from(net_frac) * 1_000_000_000) >> 64) as u64;
+    // RTP zero is a valid rollover point. A missing RTP field, however,
+    // cannot establish a correspondence with the sender's clock.
+    let anchor_time_ns = if rtp_time.is_some() {
+        net_secs.saturating_mul(1_000_000_000).saturating_add(frac_ns)
+    } else {
+        0
+    };
+    let rtp_time = rtp_time.unwrap_or(0);
 
     if rate != 0 {
         tracing::info!(rtp_time, anchor_time_ns, "AP2 play start");
@@ -979,6 +980,28 @@ pub(crate) fn handle_set_rate_anchor_time(
     );
 
     None
+}
+
+/// Fractions and clock identities are 64-bit bit patterns. Binary plist
+/// integers with the high bit set can also decode as negative signed values.
+#[cfg(feature = "ap2")]
+fn time_bits(dict: &plist::Dictionary, key: &str) -> u64 {
+    dict.get(key)
+        .and_then(|value| {
+            value
+                .as_unsigned_integer()
+                .or_else(|| value.as_signed_integer().map(|n| n as u64))
+        })
+        .unwrap_or(0)
+}
+
+#[cfg(feature = "ap2")]
+fn packet_number(dict: &plist::Dictionary, key: &str) -> Option<u32> {
+    let value = dict.get(key)?;
+    if let Some(number) = value.as_unsigned_integer() {
+        return u32::try_from(number).ok();
+    }
+    Some(i32::try_from(value.as_signed_integer()?).ok()? as u32)
 }
 
 #[cfg(feature = "ap2")]
@@ -1049,22 +1072,32 @@ pub(crate) fn handle_flush_buffered(
 ) -> Option<Vec<u8>> {
     if let Some(data) = request.data()
         && let Ok(plist_val) = plist::from_bytes::<plist::Value>(data)
+        && let Some(range) = plist_val.as_dictionary().and_then(parse_flush_range)
+        && let Some(cmd) = &conn.playout_cmd
     {
-        let dict = plist_val.as_dictionary();
-        let from_seq = dict
-            .and_then(|d| d.get("flushFromSeq"))
-            .and_then(|v| v.as_unsigned_integer())
-            .unwrap_or(0) as u32;
-        let until_seq = dict
-            .and_then(|d| d.get("flushUntilSeq"))
-            .and_then(|v| v.as_unsigned_integer())
-            .unwrap_or(0) as u32;
-        tracing::debug!(from_seq, until_seq, "FLUSHBUFFERED");
-        if let Some(cmd) = &conn.playout_cmd {
-            let _ = cmd.send(crate::raop::buffered_audio::PlayoutCommand::Flush { from_seq, until_seq });
-        }
+        tracing::debug!(?range, "FLUSHBUFFERED");
+        let _ = cmd.send(crate::raop::buffered_audio::PlayoutCommand::Flush(range));
     }
     None
+}
+
+#[cfg(feature = "ap2")]
+fn parse_flush_range(dict: &plist::Dictionary) -> Option<crate::raop::buffered_audio::FlushRange> {
+    use crate::raop::buffered_audio::FlushRange;
+
+    let number = |key: &str| packet_number(dict, key);
+    let deferred = dict.contains_key("flushFromSeq") || dict.contains_key("flushFromTS");
+    // Sequence numbers survive a seek across an RTP timestamp discontinuity.
+    // Use timestamp bounds only if the sender omitted a complete sequence range.
+    let from = number("flushFromSeq");
+    if let Some(until) = number("flushUntilSeq")
+        && (!deferred || from.is_some())
+    {
+        return Some(FlushRange::Sequences { from, until });
+    }
+    let from = number("flushFromTS");
+    let until = number("flushUntilTS")?;
+    (!deferred || from.is_some()).then_some(FlushRange::Timestamps { from, until })
 }
 
 // --- AP2 POST sub-handlers ---
@@ -1203,11 +1236,45 @@ mod media_remote_command_tests {
     use std::sync::{Arc, Mutex};
 
     use super::{
-        apply_media_remote_command_update, apply_rate_anchor_update, merge_dacp_credentials,
-        parse_media_remote_commands, parse_playback_rate,
+        apply_media_remote_command_update, apply_rate_anchor_update, merge_dacp_credentials, parse_flush_range,
+        parse_media_remote_commands, parse_playback_rate, time_bits,
     };
     use crate::proto::http::HttpRequest;
     use crate::raop::{Ap2RemoteControl, AudioFormat, AudioHandler, AudioSession, RemoteCommand, RemoteControl};
+
+    #[test]
+    fn signed_plist_time_fields_retain_their_high_bit() {
+        let mut dict = plist::Dictionary::new();
+        dict.insert("networkTimeFrac".into(), plist::Value::Integer(i64::MIN.into()));
+        dict.insert("networkTimeTimelineID".into(), plist::Value::Integer((-1i64).into()));
+        assert_eq!(time_bits(&dict, "networkTimeFrac"), 1 << 63);
+        assert_eq!(time_bits(&dict, "networkTimeTimelineID"), u64::MAX);
+    }
+
+    #[test]
+    fn flush_controls_preserve_units_and_distinguish_an_explicit_zero_start() {
+        use crate::raop::buffered_audio::FlushRange;
+        let mut dict = plist::Dictionary::new();
+        assert_eq!(parse_flush_range(&dict), None);
+        dict.insert("flushUntilTS".into(), plist::Value::Integer(500_000u32.into()));
+        assert_eq!(
+            parse_flush_range(&dict),
+            Some(FlushRange::Timestamps {
+                from: None,
+                until: 500_000
+            })
+        );
+        dict.insert("flushFromSeq".into(), plist::Value::Integer(0u32.into()));
+        assert_eq!(parse_flush_range(&dict), None);
+        dict.insert("flushUntilSeq".into(), plist::Value::Integer(453u32.into()));
+        assert_eq!(
+            parse_flush_range(&dict),
+            Some(FlushRange::Sequences {
+                from: Some(0),
+                until: 453
+            })
+        );
+    }
 
     struct NoopAudioSession;
 

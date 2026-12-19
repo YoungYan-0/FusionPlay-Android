@@ -24,7 +24,9 @@ internal class NativeNetworkPlayer(
     private fun createPlayer(): ExoPlayer = ExoPlayer.Builder(applicationContext).build().apply {
         setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
-            true,
+            // FusionPlayMediaChannel already owns audio focus. A second
+            // request from ExoPlayer can trigger our own pause listener.
+            /* handleAudioFocus = */ false,
         )
         addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
